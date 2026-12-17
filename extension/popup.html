@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sentinel Vault</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4">
+              <path d="M12 2 4 6v5c0 5.25 3.4 8.9 8 10 4.6-1.1 8-4.75 8-10V6l-8-4Z"/>
+              <path d="M9 12l2 2 4-5"/>
+            </svg>
+          </div>
+          <div>
+            <p class="eyebrow">Sentinel Vault</p>
+            <h1>Save passwords</h1>
+          </div>
+        </div>
+        <label class="toggle" title="Show save prompt when you sign in on websites">
+          <input type="checkbox" id="captureEnabled" />
+          <span class="toggle-ui"></span>
+        </label>
+      </header>
+
+      <p class="lede">When you sign in on a site, Sentinel can offer to save the password to your unlocked vault.</p>
+
+      <div id="message" class="message" role="status" aria-live="polite"></div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Connection</h2>
+          <span id="connStatus" class="pill">Not signed in</span>
+        </div>
+        <label class="field">
+          <span>Server URL</span>
+          <input id="apiBase" type="url" placeholder="http://localhost:4000" />
+        </label>
+        <div class="row">
+          <button id="saveSettings" class="btn btn-ghost" type="button">Save URL</button>
+        </div>
+      </section>
+
+      <section class="panel" id="loginPanel">
+        <div class="panel-head">
+          <h2>Sign in</h2>
+        </div>
+        <label class="field">
+          <span>Email</span>
+          <input id="email" type="email" autocomplete="username" placeholder="you@company.com" />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="password" type="password" autocomplete="current-password" placeholder="Your account password" />
+        </label>
+        <label class="field" id="totpField" style="display:none;">
+          <span>Authenticator code</span>
+          <input id="totp" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code" />
+        </label>
+        <button id="loginBtn" class="btn btn-primary" type="button">Sign in</button>
+      </section>
+
+      <section class="panel" id="vaultPanel" style="display:none;">
+        <div class="panel-head">
+          <h2>Target vault</h2>
+          <button id="logoutBtn" class="btn-link" type="button">Sign out</button>
+        </div>
+        <label class="field">
+          <span>Organization</span>
+          <select id="orgSelect">
+            <option value="">Select an organization...</option>
+          </select>
+        </label>
+        <div class="field">
+          <span>Unlock with</span>
+          <div class="segmented">
+            <label><input type="radio" name="unlockMode" value="password" checked /> <span>Shared password</span></label>
+            <label><input type="radio" name="unlockMode" value="totp" /> <span>Authenticator</span></label>
+          </div>
+        </div>
+        <label class="field" id="sharedPassField">
+          <span>Shared vault password</span>
+          <input id="sharedPassword" type="password" placeholder="Organization shared password" />
+        </label>
+        <label class="field" id="unlockTotpField" style="display:none;">
+          <span>Authenticator code</span>
+          <input id="unlockTotp" type="text" inputmode="numeric" placeholder="6-digit code" />
+        </label>
+        <div class="row">
+          <button id="refreshOrgs" class="btn btn-ghost" type="button">Refresh</button>
+          <button id="unlockBtn" class="btn btn-primary" type="button">Unlock vault</button>
+        </div>
+        <p class="hint" id="vaultHint">Unlock an organization to start saving passwords from websites.</p>
+      </section>
+    </div>
+    <script src="popup.js" type="module"></script>
+  </body>
+</html>
