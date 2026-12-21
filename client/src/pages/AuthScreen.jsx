@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { getStoredTheme, toggleTheme } from '../lib/theme.js';
 import { api } from '../lib/api.js';
 
 const PERSONAL_DOMAINS = new Set(['gmail.com','googlemail.com','yahoo.com','outlook.com','hotmail.com','live.com','icloud.com','me.com','aol.com','proton.me','protonmail.com','gmx.com','yandex.com','mail.com']);
@@ -21,6 +22,7 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError, i
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [providers, setProviders] = useState([]);
+  const [theme, setTheme] = useState(() => getStoredTheme());
 
   useEffect(() => {
     api('/auth/oauth/providers').then((d) => setProviders(d.providers || [])).catch(() => {});
@@ -146,6 +148,19 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError, i
       </div>
 
       <div className="auth-main">
+        <div className="auth-topbar">
+          <button className="btn btn-ghost theme-toggle" onClick={() => setTheme(toggleTheme())} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+            {theme === 'dark' ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.55 1.55M17.55 17.55l1.55 1.55M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.55-1.55M17.55 6.45l1.55-1.55"/>
+              </svg>
+            ) : (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 1 0 9.8 9.8Z"/>
+              </svg>
+            )}
+          </button>
+        </div>
         <div className="auth-card">
           {onBack && (
             <button className="back-link" onClick={onBack} style={{marginBottom: 10}}>
@@ -218,7 +233,7 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError, i
           )}
 
           <form onSubmit={handleSubmit} className="auth-form">
-            {error && <div className="form-error">{error}</div>}
+            {error && !needsTotp && <div className="form-error">{error}</div>}
 
             {mode === 'register' && (
               <div className="field">
@@ -250,16 +265,8 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError, i
               <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={mode === 'register' ? 'At least 8 characters' : 'Your password'} required autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
             </div>
 
-            {mode === 'login' && needsTotp && (
-              <div className="field totp-field">
-                <label htmlFor="totp">Authenticator code</label>
-                <input id="totp" type="text" inputMode="numeric" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} placeholder="6-digit code" autoComplete="one-time-code" autoFocus />
-                <p className="form-hint">Enter the code from your authenticator app to finish signing in.</p>
-              </div>
-            )}
-
-            <button type="submit" className="btn btn-primary btn-full" disabled={busy}>
-              {busy ? 'Please wait...' : (mode === 'login' ? (needsTotp ? 'Verify & sign in' : 'Sign in') : 'Create account')}
+            <button type="submit" className="btn btn-primary btn-full" disabled={busy || (mode === 'login' && needsTotp)}>
+              {busy ? 'Please wait...' : (mode === 'login' ? 'Sign in' : 'Create account')}
             </button>
           </form>
 
@@ -302,6 +309,38 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError, i
         </div>
         <p className="auth-footnote">By continuing, you agree to keep your shared passwords safe.</p>
       </div>
+
+      {mode === 'login' && needsTotp && (
+        <div className="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) { setNeedsTotp(false); setTotpCode(''); setError(''); } }}>
+          <div className="modal" role="dialog" aria-modal="true" style={{ maxWidth: 440 }}>
+            <div className="modal-header">
+              <div>
+                <p className="eyebrow">Two-step verification</p>
+                <h2>Enter authenticator code</h2>
+                <p className="muted small" style={{ marginTop: 6, lineHeight: 1.7 }}>Enter the 6-digit code from your authenticator app to finish signing in.</p>
+              </div>
+              <button type="button" className="btn-icon" onClick={() => { if (!busy) { setNeedsTotp(false); setTotpCode(''); setError(''); } }} aria-label="Close">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 6l12 12M18 6 6 18"/></svg>
+              </button>
+            </div>
+            <form onSubmit={handleSubmit}>
+              <div className="modal-body">
+                {error && <div className="form-error">{error}</div>}
+                <div className="field" style={{ marginBottom: 0 }}>
+                  <label htmlFor="totp">Authenticator code</label>
+                  <input id="totp" type="text" inputMode="numeric" value={totpCode} onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 8))} placeholder="6-digit code" autoComplete="one-time-code" autoFocus />
+                </div>
+              </div>
+              <div className="modal-actions" style={{ marginBottom: 15 }}>
+                <button type="button" className="btn btn-ghost" onClick={() => { if (!busy) { setNeedsTotp(false); setTotpCode(''); setError(''); } }}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={busy || totpCode.trim().length < 6}>
+                  {busy ? 'Verifying...' : 'Verify & sign in'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

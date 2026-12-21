@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
+import { getStoredTheme, toggleTheme } from '../lib/theme.js';
 import { api } from '../lib/api.js';
 import { EXTENSION_URL } from '../lib/config.js';
 import OrgVault from './OrgVault.jsx';
@@ -14,6 +15,7 @@ export default function Dashboard({ user, onLogout, onUserUpdate, acceptedOrg, i
   const [notice, setNotice] = useState(null);
   const [showExtHelp, setShowExtHelp] = useState(false);
   const [extDismissed, setExtDismissed] = useState(() => localStorage.getItem('sv_ext_prompt_dismissed') === '1');
+  const [theme, setTheme] = useState(() => getStoredTheme());
 
   const loadOrgs = useCallback(async () => {
     try {
@@ -114,6 +116,18 @@ export default function Dashboard({ user, onLogout, onUserUpdate, acceptedOrg, i
         <div className="sidebar-spacer" />
 
         <div className="sidebar-footer">
+          <button className="btn-ghost sidebar-logout theme-toggle-sidebar" onClick={() => setTheme(toggleTheme())} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+            {theme === 'dark' ? (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.55 1.55M17.55 17.55l1.55 1.55M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.55-1.55M17.55 6.45l1.55-1.55"/>
+              </svg>
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 1 0 9.8 9.8Z"/>
+              </svg>
+            )}
+            <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+          </button>
           <button className={`user-row ${showSettings ? 'active' : ''}`} onClick={() => setShowSettings(true)}>
             <span className="user-avatar">{user.name.charAt(0).toUpperCase()}</span>
             <span className="user-row-body">

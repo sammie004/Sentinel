@@ -1,6 +1,9 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
+import { initTheme } from './lib/theme.js';
+
+initTheme();
 import './styles/global.css';
 import './styles/app.css';
 

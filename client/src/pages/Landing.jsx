@@ -1,4 +1,9 @@
+import { useEffect, useState } from 'react';
+import { getStoredTheme, toggleTheme } from '../lib/theme.js';
+
 export default function Landing({ onGetStarted, onSignIn }) {
+  const [theme, setTheme] = useState('light');
+  useEffect(() => { setTheme(getStoredTheme()); }, []);
   return (
     <div className="landing">
       <header className="landing-nav">
@@ -10,6 +15,17 @@ export default function Landing({ onGetStarted, onSignIn }) {
           <span className="brand-name">Sentinel</span>
         </div>
         <div className="landing-nav-actions">
+          <button className="btn btn-ghost theme-toggle" onClick={() => setTheme(toggleTheme())} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+            {theme === 'dark' ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.55 1.55M17.55 17.55l1.55 1.55M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.55-1.55M17.55 6.45l1.55-1.55"/>
+              </svg>
+            ) : (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 1 0 9.8 9.8Z"/>
+              </svg>
+            )}
+          </button>
           <button className="btn btn-ghost" onClick={onSignIn}>Sign in</button>
           <button className="btn btn-primary" onClick={() => onGetStarted('personal')}>Get started</button>
         </div>
