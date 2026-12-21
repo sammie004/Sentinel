@@ -5,6 +5,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { requireOrgMember } from '../middleware/orgAccess.js';
 import { encryptSecret, decryptSecret } from '../crypto.js';
 import { verifyVaultToken } from '../token.js';
+import { notifyOrg } from '../notify.js';
 
 const router = Router();
 
@@ -21,6 +22,11 @@ function requireVault(req, res, next) {
 
 router.use(requireAuth);
 router.use('/:orgId', requireOrgMember);
+
+function requireWriteRole(req, res, next) {
+  if (req.membership?.role === 'viewer') return res.status(403).json({ error: 'Viewers cannot modify this vault' });
+  next();
+}
 
 function mapItem(r, key) {
   let password = '';
@@ -55,7 +61,7 @@ router.get('/:orgId/items', requireVault, (req, res) => {
   res.json({ items });
 });
 
-router.post('/:orgId/items', requireVault, (req, res) => {
+router.post('/:orgId/items', requireVault, requireWriteRole, (req, res) => {
   const { title, username, password, url, notes } = req.body || {};
   if (!title || !password) return res.status(400).json({ error: 'Title and password are required' });
   const id = uuid();
@@ -65,10 +71,12 @@ router.post('/:orgId/items', requireVault, (req, res) => {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(id, req.params.orgId, title.trim(), username || '', encrypted, url || '', notes || '', req.user.id, req.user.id);
   const item = db.prepare('SELECT * FROM vault_items WHERE id = ?').get(id);
+  const actor = db.prepare('SELECT name FROM users WHERE id = ?').get(req.user.id);
+  notifyOrg({ orgId: req.params.orgId, actorId: req.user.id, type: 'password_added', title: 'Password added', body: `${actor?.name || 'Someone'} added \"${title.trim()}\".` });
   res.status(201).json({ item: { ...mapItem(item, req.vaultKey), password: String(password) } });
 });
 
-router.put('/:orgId/items/:itemId', requireVault, (req, res) => {
+router.put('/:orgId/items/:itemId', requireVault, requireWriteRole, (req, res) => {
   const { title, username, password, url, notes } = req.body || {};
   const existing = db.prepare('SELECT * FROM vault_items WHERE id = ? AND org_id = ?').get(req.params.itemId, req.params.orgId);
   if (!existing) return res.status(404).json({ error: 'Item not found' });
@@ -86,14 +94,25 @@ router.put('/:orgId/items/:itemId', requireVault, (req, res) => {
   res.json({ item: { ...mapItem(item, req.vaultKey), password: pwd } });
 });
 
-router.delete('/:orgId/items/:itemId', requireVault, (req, res) => {
-  const existing = db.prepare('SELECT id FROM vault_items WHERE id = ? AND org_id = ?').get(req.params.itemId, req.params.orgId);
+router.delete('/:orgId/items/:itemId', requireVault, requireWriteRole, (req, res) => {
+  const existing = db.prepare('SELECT id, title FROM vault_items WHERE id = ? AND org_id = ?').get(req.params.itemId, req.params.orgId);
   if (!existing) return res.status(404).json({ error: 'Item not found' });
   db.prepare('DELETE FROM vault_items WHERE id = ? AND org_id = ?').run(req.params.itemId, req.params.orgId);
+  const actor = db.prepare('SELECT name FROM users WHERE id = ?').get(req.user.id);
+  notifyOrg({ orgId: req.params.orgId, actorId: req.user.id, type: 'password_deleted', title: 'Password removed', body: `${actor?.name || 'Someone'} removed "${existing.title}".` });
   res.json({ ok: true });
 });
 
-router.post('/:orgId/import', requireVault, (req, res) => {
+router.delete('/:orgId/items', requireVault, requireWriteRole, (req, res) => {
+  const result = db.prepare('DELETE FROM vault_items WHERE org_id = ?').run(req.params.orgId);
+  if (result.changes > 0) {
+    const actor = db.prepare('SELECT name FROM users WHERE id = ?').get(req.user.id);
+    notifyOrg({ orgId: req.params.orgId, actorId: req.user.id, type: 'vault_cleared', title: 'Vault cleared', body: `${actor?.name || 'Someone'} removed ${result.changes} item(s) from the vault.` });
+  }
+  res.json({ ok: true, deleted: result.changes });
+});
+
+router.post('/:orgId/import', requireVault, requireWriteRole, (req, res) => {
   const { items } = req.body || {};
   if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'No items to import' });
   if (items.length > 500) return res.status(400).json({ error: 'Import limit is 500 items at a time' });
@@ -131,6 +150,10 @@ router.post('/:orgId/import', requireVault, (req, res) => {
     throw e;
   }
 
+  if (imported > 0) {
+    const actor = db.prepare('SELECT name FROM users WHERE id = ?').get(req.user.id);
+    notifyOrg({ orgId: req.params.orgId, actorId: req.user.id, type: 'passwords_imported', title: 'Passwords imported', body: `${actor?.name || 'Someone'} imported ${imported} password(s).` });
+  }
   res.json({ imported, skipped });
 });
 

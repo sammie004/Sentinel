@@ -197,7 +197,17 @@ label {
 }
 .btn-danger:hover:not(:disabled) { background: var(--danger-pale); border-color: #d9b5ae; }
 .btn-sm { padding: 8px 14px; font-size: 12px; }
+.btn svg,
+.btn-icon svg,
+.inline-copy svg,
+.oauth-btn svg {
+  flex: 0 0 auto;
+}
 .btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
   padding: 8px;
   border-radius: 4px;
   color: var(--ink-muted);

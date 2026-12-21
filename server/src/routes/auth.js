@@ -11,19 +11,44 @@ import passport, { isConfigured, configuredProviders } from '../oauth.js';
 const router = Router();
 
 function safeUser(user) {
-  return { id: user.id, name: user.name, email: user.email, totpEnabled: !!user.totp_enabled };
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    totpEnabled: !!user.totp_enabled,
+    accountType: user.account_type || 'personal',
+    jobRole: user.job_role || null,
+  };
+}
+
+function isWorkEmail(email) {
+  const lower = String(email || '').toLowerCase().trim();
+  const m = lower.match(/@([a-z0-9.-]+)$/);
+  if (!m) return false;
+  const domain = m[1];
+  const personal = new Set(['gmail.com','googlemail.com','yahoo.com','outlook.com','hotmail.com','live.com','icloud.com','me.com','aol.com','proton.me','protonmail.com','gmx.com','yandex.com','mail.com']);
+  return !personal.has(domain);
 }
 
 router.post('/register', async (req, res) => {
-  const { name, email, password } = req.body || {};
+  const { name, email, password, accountType, jobRole } = req.body || {};
   if (!name || !email || !password) return res.status(400).json({ error: 'Name, email, and password are required' });
   if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
-  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(email.toLowerCase());
+
+  const normalizedEmail = String(email).toLowerCase().trim();
+  const type = accountType === 'organization' ? 'organization' : 'personal';
+  if (type === 'organization') {
+    if (!isWorkEmail(normalizedEmail)) return res.status(400).json({ error: 'Use your work email for an organization account (personal email domains are not allowed)' });
+    const allowedRoles = ['owner','admin','member','viewer'];
+    if (jobRole && !allowedRoles.includes(jobRole)) return res.status(400).json({ error: 'Invalid role' });
+  }
+
+  const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail);
   if (existing) return res.status(409).json({ error: 'Email already in use' });
   const id = uuid();
   const passwordHash = await bcrypt.hash(password, 12);
-  db.prepare('INSERT INTO users (id, name, email, password_hash) VALUES (?, ?, ?, ?)')
-    .run(id, name.trim(), email.toLowerCase().trim(), passwordHash);
+  db.prepare('INSERT INTO users (id, name, email, password_hash, account_type, job_role) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(id, name.trim(), normalizedEmail, passwordHash, type, type === 'organization' ? (jobRole || 'member') : null);
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   const token = signToken(id);
   res.status(201).json({ token, user: safeUser(user) });
@@ -108,7 +133,16 @@ router.get('/oauth/:provider', (req, res, next) => {
     return res.status(501).json({ error: `${provider} OAuth is not configured on this server` });
   }
   const state = crypto.randomBytes(16).toString('hex');
-  res.setHeader('Set-Cookie', `sv_oauth_state=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600`);
+  const cookies = [`sv_oauth_state=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600`];
+  if (req.query.accountType === 'organization') {
+    const role = ['admin','member','viewer'].includes(req.query.jobRole) ? req.query.jobRole : 'member';
+    cookies.push('sv_oauth_intent=organization; Path=/; HttpOnly; SameSite=Lax; Max-Age=600');
+    cookies.push(`sv_oauth_role=${role}; Path=/; HttpOnly; SameSite=Lax; Max-Age=600`);
+  } else {
+    cookies.push('sv_oauth_intent=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+    cookies.push('sv_oauth_role=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+  }
+  res.setHeader('Set-Cookie', cookies);
   passport.authenticate(provider, { session: false, state })(req, res, next);
 });
 
@@ -118,7 +152,11 @@ router.get('/oauth/:provider/callback', (req, res, next) => {
     return res.status(501).json({ error: `${provider} OAuth is not configured on this server` });
   }
   const state = readCookie(req.headers.cookie, 'sv_oauth_state');
-  res.setHeader('Set-Cookie', 'sv_oauth_state=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0');
+  res.setHeader('Set-Cookie', [
+    'sv_oauth_state=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+    'sv_oauth_intent=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+    'sv_oauth_role=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+  ]);
   const clientOrigin = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').replace(/\/$/, '');
 
   if (!state) {

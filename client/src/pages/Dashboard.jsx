@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../lib/api.js';
+import { EXTENSION_URL } from '../lib/config.js';
 import OrgVault from './OrgVault.jsx';
 import SettingsPanel from './SettingsPanel.jsx';
 
@@ -141,7 +142,11 @@ export default function Dashboard({ user, onLogout, onUserUpdate, acceptedOrg, i
               <p className="ext-banner-desc">Install the Sentinel extension and you&rsquo;ll get a &ldquo;Save to Sentinel&rdquo; prompt when you sign in on other sites.</p>
             </div>
             <div className="ext-banner-actions">
-              <button className="btn btn-primary btn-sm" onClick={() => setShowExtHelp(true)}>Get extension</button>
+              {EXTENSION_URL ? (
+                <a className="btn btn-primary btn-sm" href={EXTENSION_URL} target="_blank" rel="noreferrer">Install extension</a>
+              ) : (
+                <button className="btn btn-primary btn-sm" onClick={() => setShowExtHelp(true)}>Get extension</button>
+              )}
               <button className="btn btn-ghost btn-sm" onClick={() => { localStorage.setItem('sv_ext_prompt_dismissed','1'); setExtDismissed(true); }}>Dismiss</button>
             </div>
           </div>
@@ -227,10 +232,10 @@ export default function Dashboard({ user, onLogout, onUserUpdate, acceptedOrg, i
       {showJoin && (
         <JoinOrgModal
           onClose={() => setShowJoin(false)}
-          onJoined={() => {
+          onJoined={(res) => {
             setShowJoin(false);
             loadOrgs();
-            flash('You have joined the organization.');
+            flash(res?.pending ? 'Request sent. An owner must approve your access.' : 'You have joined the organization.');
           }}
         />
       )}
@@ -249,15 +254,24 @@ function CreateOrgModal({ onClose, onCreated }) {
   const [name, setName] = useState('');
   const [sharedPassword, setSharedPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [allowedEmailDomain, setAllowedEmailDomain] = useState('');
+  const [allowedRoles, setAllowedRoles] = useState({ admin: true, member: true, viewer: true });
+  const [requireApproval, setRequireApproval] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  function toggleRole(role) {
+    setAllowedRoles((p) => ({ ...p, [role]: !p[role] }));
+  }
 
   async function submit(e) {
     e.preventDefault();
     if (sharedPassword !== confirm) { setError('Passwords do not match.'); return; }
+    const roles = Object.keys(allowedRoles).filter((r) => allowedRoles[r]);
+    if (roles.length === 0) { setError('Select at least one role.'); return; }
     setBusy(true); setError('');
     try {
-      const data = await api('/orgs', { method: 'POST', body: { name, sharedPassword } });
+      const data = await api('/orgs', { method: 'POST', body: { name, sharedPassword, allowedEmailDomain, allowedRoles: roles, requireApproval } });
       onCreated(data.organization);
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
@@ -265,7 +279,7 @@ function CreateOrgModal({ onClose, onCreated }) {
 
   return (
     <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal">
+      <div className="modal modal-wide">
         <div className="modal-header">
           <div>
             <p className="eyebrow">New organization</p>
@@ -276,11 +290,44 @@ function CreateOrgModal({ onClose, onCreated }) {
           </button>
         </div>
         <form className="modal-body" onSubmit={submit}>
-          <p className="muted small" style={{marginBottom: 20}}>This shared password is what members will use to unlock the vault. Keep it somewhere safe.</p>
+          <p className="muted small" style={{marginBottom: 20}}>Set up a shared vault for your team. Only people with a matching work email can join.</p>
           {error && <div className="form-error">{error}</div>}
           <div className="field">
             <label htmlFor="org-name">Organization name</label>
             <input id="org-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Acme Studio" required />
+          </div>
+          <div className="field">
+            <label htmlFor="org-domain">Work email domain</label>
+            <input id="org-domain" value={allowedEmailDomain} onChange={(e) => setAllowedEmailDomain(e.target.value)} placeholder="company.com" required />
+            <p className="form-hint">Only users with a verified email at this domain can join this vault.</p>
+          </div>
+          <div className="field">
+            <label>Roles allowed in this organization</label>
+            <div className="role-checks">
+              {[
+                { key: 'admin', label: 'Admin', desc: 'Manage members and settings' },
+                { key: 'member', label: 'Member', desc: 'Add, edit, and use passwords' },
+                { key: 'viewer', label: 'Viewer', desc: 'View passwords only' },
+              ].map((r) => (
+                <label key={r.key} className={`role-check ${allowedRoles[r.key] ? 'checked' : ''}`}>
+                  <input type="checkbox" checked={!!allowedRoles[r.key]} onChange={() => toggleRole(r.key)} />
+                  <span className="role-check-body">
+                    <span className="role-check-title">{r.label}</span>
+                    <span className="role-check-desc">{r.desc}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <p className="form-hint">Pick the roles people in this org can be assigned. You can use this when inviting teammates.</p>
+          </div>
+          <div className="field">
+            <label className="role-check checked" style={{marginBottom: 0}}>
+              <input type="checkbox" checked={requireApproval} onChange={(e) => setRequireApproval(e.target.checked)} />
+              <span className="role-check-body">
+                <span className="role-check-title">Require owner approval to join</span>
+                <span className="role-check-desc">People with the shared password request access; an owner/admin approves and confirms their role.</span>
+              </span>
+            </label>
           </div>
           <div className="field">
             <label htmlFor="org-pass">Shared vault password</label>
@@ -310,8 +357,12 @@ function JoinOrgModal({ onClose, onJoined }) {
     e.preventDefault();
     setBusy(true); setError('');
     try {
-      await api(`/orgs/${orgId.trim()}/join`, { method: 'POST', body: { sharedPassword } });
-      onJoined();
+      const data = await api(`/orgs/${orgId.trim()}/join`, { method: 'POST', body: { sharedPassword } });
+      if (data?.pending) {
+        onJoined({ pending: true });
+      } else {
+        onJoined({ pending: false });
+      }
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
@@ -329,7 +380,7 @@ function JoinOrgModal({ onClose, onJoined }) {
           </button>
         </div>
         <form className="modal-body" onSubmit={submit}>
-          <p className="muted small" style={{marginBottom: 20}}>Ask your organization owner for the organization ID and the shared vault password.</p>
+          <p className="muted small" style={{marginBottom: 20}}>Ask your organization owner for the organization ID and the shared vault password. If approval is required, the owner will confirm your role before you get access.</p>
           {error && <div className="form-error">{error}</div>}
           <div className="field">
             <label htmlFor="join-id">Organization ID</label>
@@ -415,9 +466,15 @@ function ExtensionHelpModal({ onClose, onNotice }) {
             </li>
           </ol>
 
-          <p className="form-hint" style={{ marginTop: 18 }}>
-            When this extension is published to the Chrome Web Store, this button will take you straight to a one-click install.
-          </p>
+          {EXTENSION_URL ? (
+            <p className="form-hint" style={{ marginTop: 18 }}>
+              Or install directly: <a href={EXTENSION_URL} target="_blank" rel="noreferrer" style={{color:'var(--brass-dark)', fontWeight:600}}>open extension store page</a>.
+            </p>
+          ) : (
+            <p className="form-hint" style={{ marginTop: 18 }}>
+              Publish this extension to the Chrome Web Store, then set <code className="ext-inline-code">VITE_EXTENSION_URL</code> in the client env to make the banner link go straight to install.
+            </p>
+          )}
 
           <div className="modal-footer">
             <button type="button" className="btn btn-primary" onClick={onClose}>Got it</button>

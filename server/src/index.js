@@ -8,6 +8,7 @@ import authRoutes from './routes/auth.js';
 import orgRoutes from './routes/orgs.js';
 import vaultRoutes from './routes/vault.js';
 import inviteRoutes from './routes/invites.js';
+import notificationRoutes from './routes/notifications.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,6 +38,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/orgs', orgRoutes);
 app.use('/api/vault', vaultRoutes);
 app.use('/api/invites', inviteRoutes);
+app.use('/api/orgs', notificationRoutes);
 
 app.use((err, _req, res, _next) => {
   console.error(err);

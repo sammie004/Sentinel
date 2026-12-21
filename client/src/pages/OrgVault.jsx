@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import { api } from '../lib/api.js';
 
 export default function OrgVault({ org, user, onNotice, onOrgRefresh }) {
@@ -11,8 +11,17 @@ export default function OrgVault({ org, user, onNotice, onOrgRefresh }) {
   const [editItem, setEditItem] = useState(null);
   const [revealIds, setRevealIds] = useState({});
   const [confirmDelete, setConfirmDelete] = useState(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
+  const [showOrgSettings, setShowOrgSettings] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [showNotifs, setShowNotifs] = useState(false);
+  const [toast, setToast] = useState(null);
+  const seenNotifIds = useRef(new Set());
+  const [confirmAction, setConfirmAction] = useState(null);
 
   // unlock form
   const [unlockPass, setUnlockPass] = useState('');
@@ -20,6 +29,9 @@ export default function OrgVault({ org, user, onNotice, onOrgRefresh }) {
   const [unlockMode, setUnlockMode] = useState('password'); // password | totp
   const [unlockError, setUnlockError] = useState('');
   const [unlockBusy, setUnlockBusy] = useState(false);
+
+  const canWrite = org.role !== 'viewer';
+  const canClearVault = ['owner', 'admin'].includes(org.role);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -44,6 +56,60 @@ export default function OrgVault({ org, user, onNotice, onOrgRefresh }) {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function loadNotifications({ silent = false } = {}) {
+    try {
+      const data = await api(`/orgs/${org.id}/notifications?limit=20`);
+      const list = data.notifications || [];
+      setNotifications(list);
+      setUnreadCount(data.unreadCount || 0);
+      // popup for newest unseen unread notification from someone else
+      const newest = list.find((n) => !n.is_read && n.actor_id !== user.id);
+      if (newest && !seenNotifIds.current.has(newest.id)) {
+        if (seenNotifIds.current.size > 0 || silent) {
+          setToast({ title: newest.title, body: newest.body || '' });
+          setTimeout(() => setToast((t) => (t && t.title === newest.title && t.body === (newest.body || '') ? null : t)), 4200);
+        }
+        seenNotifIds.current.add(newest.id);
+      }
+      list.forEach((n) => seenNotifIds.current.add(n.id));
+    } catch {
+      // notifications are non-critical
+    }
+  }
+
+  useEffect(() => {
+    seenNotifIds.current = new Set();
+    loadNotifications();
+    const t = setInterval(() => loadNotifications({ silent: true }), 15000);
+    return () => clearInterval(t);
+  }, [org.id]);
+
+  async function markNotificationsRead() {
+    try {
+      await api(`/orgs/${org.id}/notifications/read`, { method: 'POST', body: {} });
+      setUnreadCount(0);
+      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: 1 })));
+    } catch {}
+  }
+
+  function leaveOrganization() {
+    if (org.role === 'owner') {
+      onNotice('Owners cannot leave while they are the only owner.', 'error');
+      return;
+    }
+    setConfirmAction({
+      title: 'Leave organization?',
+      message: `You will lose access to ${org.name}'s vault. You can rejoin later if invited or approved.`,
+      confirmLabel: 'Leave organization',
+      danger: true,
+      onConfirm: async () => {
+        await api(`/orgs/${org.id}/members/me`, { method: 'DELETE' });
+        onNotice(`You left ${org.name}.`);
+        onOrgRefresh();
+      },
+    });
   }
 
   async function handleUnlock(e) {
@@ -99,6 +165,23 @@ export default function OrgVault({ org, user, onNotice, onOrgRefresh }) {
     }
   }
 
+  async function handleClearAll() {
+    setClearing(true);
+    try {
+      const data = await api(`/vault/${org.id}/items`, { method: 'DELETE', vaultToken });
+      setItems([]);
+      setRevealIds({});
+      setQuery('');
+      setConfirmClear(false);
+      onNotice(`${data.deleted || 0} ${data.deleted === 1 ? 'password' : 'passwords'} removed from this vault.`);
+      onOrgRefresh();
+    } catch (err) {
+      onNotice(err.message, 'error');
+    } finally {
+      setClearing(false);
+    }
+  }
+
   function copy(text, label) {
     navigator.clipboard.writeText(text || '').then(() => onNotice(`${label} copied.`)).catch(() => onNotice('Could not copy.', 'error'));
   }
@@ -131,28 +214,85 @@ export default function OrgVault({ org, user, onNotice, onOrgRefresh }) {
           </p>
         </div>
         <div className="page-header-right">
+          <div className="notif-wrap">
+            <button className="btn btn-outline notif-btn" onClick={async () => { const next = !showNotifs; setShowNotifs(next); if (next) { await loadNotifications(); await markNotificationsRead(); } }} title="Notifications" aria-label="Notifications">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 7h18s-3 0-3-7"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              {unreadCount > 0 && <span className="notif-dot">{unreadCount > 9 ? '9+' : unreadCount}</span>}
+            </button>
+            {showNotifs && (
+              <div className="notif-panel">
+                <div className="notif-panel-head">
+                  <span>Notifications</span>
+                  <button className="btn btn-ghost btn-sm" onClick={() => setShowNotifs(false)}>Close</button>
+                </div>
+                {notifications.length === 0 ? (
+                  <p className="muted small" style={{padding: '14px 16px'}}>No activity yet.</p>
+                ) : (
+                  <div className="notif-list">
+                    {notifications.map((n) => (
+                      <div className={`notif-item ${n.is_read ? '' : 'unread'}`} key={n.id}>
+                        <p className="notif-title">{n.title}</p>
+                        {n.body && <p className="notif-body">{n.body}</p>}
+                        <p className="notif-meta">{new Date(n.created_at).toLocaleString()}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
           <button className="btn btn-outline" onClick={() => setShowMembers(true)}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             Members
+            {org.pending_join_count > 0 && ['owner','admin'].includes(org.role) && <span className="notif-dot notif-dot-inline">{org.pending_join_count}</span>}
           </button>
+          {['owner','admin'].includes(org.role) && (
+            <button className="btn btn-outline" onClick={() => setShowOrgSettings(true)} title="Organization settings">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.04 1.55V21a2 2 0 0 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.53 15a1.7 1.7 0 0 0-1.55-1.04H2.9a2 2 0 0 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.49a1.7 1.7 0 0 0 1-.34V4.1a2 2 0 0 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.51 10c.27.64.87 1.05 1.55 1.04h.09a2 2 0 0 1 0 4h-.09a1.7 1.7 0 0 0-1.66 1Z"/></svg>
+              Settings
+            </button>
+          )}
+          {org.role !== 'owner' && (
+            <button className="btn btn-outline danger-outline" onClick={leaveOrganization} title="Leave this organization">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              Leave org
+            </button>
+          )}
           {vaultToken ? (
             <>
               <button className="btn btn-outline" onClick={lockVault}>
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
                 Lock vault
               </button>
-              <button className="btn btn-outline" onClick={() => setShowImport(true)}>
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
-                Import
-              </button>
-              <button className="btn btn-primary" onClick={() => { setEditItem(null); setShowAdd(true); }}>
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M12 5v14M5 12h14"/></svg>
-                Add password
-              </button>
+              {items.length > 0 && canClearVault && (
+                <button className="btn btn-outline danger-outline" onClick={() => setConfirmClear(true)} title="Remove all passwords from this vault">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                  Clear all
+                </button>
+              )}
+              {canWrite && (
+                <button className="btn btn-outline" onClick={() => setShowImport(true)}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+                  Import
+                </button>
+              )}
+              {canWrite && (
+                <button className="btn btn-primary" onClick={() => { setEditItem(null); setShowAdd(true); }}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M12 5v14M5 12h14"/></svg>
+                  Add password
+                </button>
+              )}
             </>
           ) : null}
         </div>
       </header>
+
+      {toast && (
+        <div className="notif-toast" role="status" aria-live="polite">
+          <p className="notif-toast-title">{toast.title}</p>
+          {toast.body && <p className="notif-toast-body">{toast.body}</p>}
+        </div>
+      )}
 
       {!vaultToken ? (
         <div className="unlock-layout">
@@ -238,7 +378,7 @@ export default function OrgVault({ org, user, onNotice, onOrgRefresh }) {
               </svg>
               <h3>{query ? 'Nothing matches' : 'No secrets yet'}</h3>
               <p>{query ? 'Try a different search term.' : 'Add your first password to this vault. It will be encrypted before it is stored.'}</p>
-              {!query && <button className="btn btn-primary" onClick={() => { setEditItem(null); setShowAdd(true); }}>Add a password</button>}
+              {!query && canWrite && <button className="btn btn-primary" onClick={() => { setEditItem(null); setShowAdd(true); }}>Add a password</button>}
             </div>
           ) : (
             <div className="vault-list">
@@ -285,12 +425,16 @@ export default function OrgVault({ org, user, onNotice, onOrgRefresh }) {
                     </button>
                   </div>
                   <div className="col-actions">
-                    <button className="btn-icon" onClick={() => { setEditItem(item); setShowAdd(true); }} title="Edit">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-                    </button>
-                    <button className="btn-icon danger-icon" onClick={() => setConfirmDelete(item)} title="Delete">
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                    </button>
+                    {canWrite && (
+                      <>
+                        <button className="btn-icon" onClick={() => { setEditItem(item); setShowAdd(true); }} title="Edit">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                        </button>
+                        <button className="btn-icon danger-icon" onClick={() => setConfirmDelete(item)} title="Delete">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               ))}
@@ -312,7 +456,25 @@ export default function OrgVault({ org, user, onNotice, onOrgRefresh }) {
       )}
 
       {showMembers && (
-        <MembersModal org={org} user={user} onClose={() => setShowMembers(false)} onNotice={onNotice} />
+        <MembersModal org={org} user={user} onClose={() => setShowMembers(false)} onNotice={onNotice} onOrgRefresh={onOrgRefresh} />
+      )}
+      {showOrgSettings && (
+        <OrgSettingsModal org={org} onClose={() => setShowOrgSettings(false)} onNotice={onNotice} onSaved={() => { setShowOrgSettings(false); onOrgRefresh(); }} />
+      )}
+
+      {confirmAction && (
+        <ConfirmModal
+          title={confirmAction.title}
+          message={confirmAction.message}
+          confirmLabel={confirmAction.confirmLabel}
+          danger={confirmAction.danger}
+          onClose={() => setConfirmAction(null)}
+          onConfirm={async () => {
+            const action = confirmAction.onConfirm;
+            setConfirmAction(null);
+            try { await action(); } catch (err) { onNotice(err.message, 'error'); }
+          }}
+        />
       )}
 
       {showImport && (
@@ -345,6 +507,33 @@ export default function OrgVault({ org, user, onNotice, onOrgRefresh }) {
               <div className="modal-footer">
                 <button className="btn btn-ghost" onClick={() => setConfirmDelete(null)}>Cancel</button>
                 <button className="btn btn-danger" onClick={() => handleDelete(confirmDelete)}>Delete password</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmClear && (
+        <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && !clearing && setConfirmClear(false)}>
+          <div className="modal" style={{maxWidth: 460}}>
+            <div className="modal-header">
+              <div>
+                <p className="eyebrow">Clear vault</p>
+                <h2>Remove every password?</h2>
+              </div>
+              <button className="btn-icon" onClick={() => setConfirmClear(false)} disabled={clearing} aria-label="Close">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 6l12 12M18 6 6 18"/></svg>
+              </button>
+            </div>
+            <div className="modal-body">
+              <p className="muted" style={{lineHeight: 1.8}}>
+                This permanently removes all <strong style={{color:'var(--ink)'}}>{items.length}</strong> passwords from <strong style={{color:'var(--ink)'}}>{org.name}</strong>. Everyone in this organization will lose access to them. This cannot be undone.
+              </p>
+              <div className="modal-footer">
+                <button className="btn btn-ghost" onClick={() => setConfirmClear(false)} disabled={clearing}>Cancel</button>
+                <button className="btn btn-danger" onClick={handleClearAll} disabled={clearing}>
+                  {clearing ? 'Clearing...' : `Remove all ${items.length} ${items.length === 1 ? 'password' : 'passwords'}`}
+                </button>
               </div>
             </div>
           </div>
@@ -686,24 +875,31 @@ function ImportModal({ org, vaultToken, onClose, onImported }) {
   );
 }
 
-function MembersModal({ org, user, onClose, onNotice }) {
+function MembersModal({ org, user, onClose, onNotice, onOrgRefresh }) {
   const [members, setMembers] = useState([]);
   const [invites, setInvites] = useState([]);
+  const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState('');
+  const [inviteRole, setInviteRole] = useState('member');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [newInvite, setNewInvite] = useState(null);
   const canManage = ['owner', 'admin'].includes(org.role);
+  let allowedRoles = [];
+  try { allowedRoles = JSON.parse(org.allowed_roles || '[]'); } catch { allowedRoles = []; }
+  const roleOptions = (allowedRoles.length ? allowedRoles : ['admin','member','viewer']).filter((r) => ['admin','member','viewer'].includes(r));
 
   async function load() {
     try {
-      const [m, i] = await Promise.all([
+      const [m, i, j] = await Promise.all([
         api(`/orgs/${org.id}/members`),
         api(`/orgs/${org.id}/invites`).catch(() => ({ invites: [] })),
+        canManage ? api(`/orgs/${org.id}/join-requests`).catch(() => ({ requests: [] })) : Promise.resolve({ requests: [] }),
       ]);
       setMembers(m.members);
       setInvites(i.invites);
+      setRequests(j.requests || []);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -713,6 +909,52 @@ function MembersModal({ org, user, onClose, onNotice }) {
 
   useEffect(() => { load(); }, [org.id]);
 
+  async function approveRequest(id, role) {
+    try {
+      await api(`/orgs/${org.id}/join-requests/${id}/approve`, { method: 'POST', body: { role } });
+      onNotice('Join request approved.');
+      await load();
+    } catch (err) { onNotice(err.message, 'error'); }
+  }
+
+  async function denyRequest(id) {
+    try {
+      await api(`/orgs/${org.id}/join-requests/${id}/deny`, { method: 'POST' });
+      onNotice('Join request denied.');
+      setRequests((prev) => prev.filter((r) => r.id !== id));
+    } catch (err) { onNotice(err.message, 'error'); }
+  }
+
+  function leaveOrg() {
+    setConfirmAction({
+      title: 'Leave organization?',
+      message: `You will lose access to ${org.name}'s vault. You can rejoin later if invited or approved.`,
+      confirmLabel: 'Leave organization',
+      danger: true,
+      onConfirm: async () => {
+        await api(`/orgs/${org.id}/members/me`, { method: 'DELETE' });
+        onNotice('You left the organization.');
+        onClose();
+        onOrgRefresh && onOrgRefresh();
+      },
+    });
+  }
+
+  function removeMember(member) {
+    setConfirmAction({
+      title: `Remove ${member.name}?`,
+      message: `${member.name} will lose access to this organization and its vault.`,
+      confirmLabel: 'Remove member',
+      danger: true,
+      onConfirm: async () => {
+        await api(`/orgs/${org.id}/members/${member.id}`, { method: 'DELETE' });
+        onNotice(`${member.name} was removed.`);
+        await load();
+        onOrgRefresh && onOrgRefresh();
+      },
+    });
+  }
+
   async function createInvite(e) {
     e.preventDefault();
     setCreating(true);
@@ -720,7 +962,7 @@ function MembersModal({ org, user, onClose, onNotice }) {
     try {
       const data = await api(`/orgs/${org.id}/invites`, {
         method: 'POST',
-        body: { email: email.trim() || undefined },
+        body: { email: email.trim() || undefined, role: inviteRole },
       });
       setNewInvite(data.invite);
       setEmail('');
@@ -764,19 +1006,33 @@ function MembersModal({ org, user, onClose, onNotice }) {
         <div className="modal-body">
           {error && <div className="form-error">{error}</div>}
 
+          {org.role !== 'owner' && (
+            <div className="leave-org-banner">
+              <div>
+                <p className="leave-org-title">Leave this organization</p>
+                <p className="muted small">You’ll lose access to this vault. You can rejoin later if invited or approved.</p>
+              </div>
+              <button className="btn btn-danger btn-sm" onClick={leaveOrg}>Leave organization</button>
+            </div>
+          )}
+
           {canManage && (
             <section className="invite-section">
               <h3 className="section-title">Invite someone</h3>
               <p className="muted small" style={{ marginBottom: 14, lineHeight: 1.7 }}>
                 Create a link to invite a teammate. They&rsquo;ll still need the organization&rsquo;s shared password to unlock the vault.
+                {org.allowed_email_domain ? <> Only <strong>@{org.allowed_email_domain}</strong> emails can join.</> : null}
               </p>
-              <form className="invite-form" onSubmit={createInvite}>
+              <form className="invite-form invite-form-row" onSubmit={createInvite}>
                 <input
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Email (optional — blank for a general link)"
+                  placeholder={org.allowed_email_domain ? `name@${org.allowed_email_domain} (optional)` : "Email (optional — blank for a general link)"}
                 />
+                <select className="invite-role-select" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} aria-label="Role">
+                  {roleOptions.map((r) => <option key={r} value={r}>{r.charAt(0).toUpperCase() + r.slice(1)}</option>)}
+                </select>
                 <button type="submit" className="btn btn-primary" disabled={creating}>
                   {creating ? 'Creating...' : 'Create invite link'}
                 </button>
@@ -789,9 +1045,30 @@ function MembersModal({ org, user, onClose, onNotice }) {
                     <code className="invite-link">{newInvite.url}</code>
                     <button className="btn btn-outline btn-sm" onClick={() => copy(newInvite.url, 'Invite link')}>Copy</button>
                   </div>
-                  <p className="form-hint">Share this link. It expires in 7 days and works once.</p>
+                  <p className="form-hint">Role: <strong>{newInvite.role}</strong>. Share this link. It expires in 7 days and works once.</p>
                 </div>
               )}
+            </section>
+          )}
+
+          {canManage && requests.length > 0 && (
+            <section className="invite-section">
+              <h3 className="section-title">Join requests <span className="section-count">{requests.length}</span></h3>
+              <div className="invite-list">
+                {requests.map((jr) => (
+                  <div className="invite-row join-request-row" key={jr.id}>
+                    <div className="invite-row-main">
+                      <span className="invite-row-label">{jr.name} <span className="muted small">({jr.email})</span></span>
+                      <span className="invite-row-meta">Requested {new Date(jr.created_at).toLocaleDateString()} · suggested role: <strong>{jr.detected_role || jr.requested_role || 'member'}</strong></span>
+                    </div>
+                    <select className="invite-role-select" defaultValue={jr.requested_role || 'member'} id={`jr-${jr.id}`}>
+                      {roleOptions.map((r) => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                    <button className="btn btn-primary btn-sm" onClick={() => approveRequest(jr.id, document.getElementById(`jr-${jr.id}`).value)}>Approve</button>
+                    <button className="btn btn-danger btn-sm" onClick={() => denyRequest(jr.id)}>Deny</button>
+                  </div>
+                ))}
+              </div>
             </section>
           )}
 
@@ -803,7 +1080,7 @@ function MembersModal({ org, user, onClose, onNotice }) {
                   <div className="invite-row" key={inv.id}>
                     <div className="invite-row-main">
                       <span className="invite-row-label">{inv.email || 'General link'}</span>
-                      <span className="invite-row-meta">Expires {new Date(inv.expiresAt).toLocaleDateString()}</span>
+                      <span className="invite-row-meta">Role: {inv.role} · Expires {new Date(inv.expiresAt).toLocaleDateString()}</span>
                     </div>
                     <button className="btn btn-ghost btn-sm" onClick={() => copy(inv.url, 'Invite link')}>Copy</button>
                     <button className="btn btn-danger btn-sm" onClick={() => revoke(inv.id)}>Revoke</button>
@@ -830,12 +1107,136 @@ function MembersModal({ org, user, onClose, onNotice }) {
                       <span className="member-email">{m.email}</span>
                     </div>
                     <span className={`badge ${m.role === 'owner' ? 'badge-brass' : m.role === 'admin' ? 'badge-moss' : ''}`}>{m.role}</span>
+                    {canManage && m.id !== user.id && m.role !== 'owner' && !(org.role === 'admin' && m.role === 'admin') && (
+                      <button className="btn btn-danger btn-sm" onClick={() => removeMember(m)}>Remove</button>
+                    )}
+                    {m.id === user.id && org.role !== 'owner' && (
+                      <button className="btn btn-ghost btn-sm" onClick={leaveOrg}>Leave</button>
+                    )}
                   </div>
                 ))}
               </div>
             )}
           </section>
+          {org.role === 'owner' && (
+            <p className="muted small" style={{marginTop: 14}}>Owners can’t leave their own organization here. Transfer ownership first (not yet supported).</p>
+          )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+function ConfirmModal({ title, message, confirmLabel = 'Confirm', danger, onClose, onConfirm }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal" style={{ maxWidth: 460 }}>
+        <div className="modal-header">
+          <div>
+            <p className="eyebrow">Please confirm</p>
+            <h2>{title}</h2>
+          </div>
+          <button className="btn-icon" onClick={onClose} aria-label="Close">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+        <div className="modal-body">
+          <p className="muted small" style={{ lineHeight: 1.75 }}>{message}</p>
+          <div className="modal-footer">
+            <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancel</button>
+            <button type="button" className={`btn ${danger ? 'btn-danger' : 'btn-primary'}`} disabled={busy} onClick={async () => { setBusy(true); try { await onConfirm(); } finally { setBusy(false); } }}>
+              {busy ? 'Working...' : confirmLabel}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function OrgSettingsModal({ org, onClose, onNotice, onSaved }) {
+  const [name, setName] = useState(org.name || '');
+  const [domain, setDomain] = useState(org.allowed_email_domain || '');
+  const [maxMembers, setMaxMembers] = useState(org.max_members || '');
+  const [requireApproval, setRequireApproval] = useState(!!org.require_approval);
+  const [allowedRoles, setAllowedRoles] = useState(() => {
+    try { const r = JSON.parse(org.allowed_roles || '[]'); return { admin: r.includes('admin'), member: r.includes('member'), viewer: r.includes('viewer') }; }
+    catch { return { admin: true, member: true, viewer: true }; }
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  function toggleRole(role) { setAllowedRoles((p) => ({ ...p, [role]: !p[role] })); }
+
+  async function submit(e) {
+    e.preventDefault();
+    const roles = Object.keys(allowedRoles).filter((r) => allowedRoles[r]);
+    if (roles.length === 0) { setError('Select at least one role.'); return; }
+    setBusy(true); setError('');
+    try {
+      await api(`/orgs/${org.id}/settings`, { method: 'PATCH', body: { name, allowedEmailDomain: domain, allowedRoles: roles, requireApproval, maxMembers: maxMembers === '' ? null : Number(maxMembers) } });
+      onNotice('Organization settings updated.');
+      onSaved();
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <div className="modal-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal modal-wide">
+        <div className="modal-header">
+          <div>
+            <p className="eyebrow">Organization settings</p>
+            <h2>Manage {org.name}</h2>
+          </div>
+          <button className="btn-icon" onClick={onClose} aria-label="Close">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+        <form className="modal-body" onSubmit={submit}>
+          {error && <div className="form-error">{error}</div>}
+          <div className="field">
+            <label htmlFor="os-name">Organization name</label>
+            <input id="os-name" value={name} onChange={(e) => setName(e.target.value)} required />
+          </div>
+          <div className="field">
+            <label htmlFor="os-domain">Work email domain</label>
+            <input id="os-domain" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="company.com" required />
+          </div>
+          <div className="field">
+            <label htmlFor="os-max">Max members (optional)</label>
+            <input id="os-max" type="number" min="1" max="10000" value={maxMembers} onChange={(e) => setMaxMembers(e.target.value)} placeholder="No limit" />
+            <p className="form-hint">Set a cap on how many people can be in this organization. Leave blank for no limit.</p>
+          </div>
+          <div className="field">
+            <label>Roles allowed in this organization</label>
+            <div className="role-checks">
+              {[{key:'admin',label:'Admin',desc:'Manage members and settings'},{key:'member',label:'Member',desc:'Add, edit, and use passwords'},{key:'viewer',label:'Viewer',desc:'View passwords only'}].map((r) => (
+                <label key={r.key} className={`role-check ${allowedRoles[r.key] ? 'checked' : ''}`}>
+                  <input type="checkbox" checked={!!allowedRoles[r.key]} onChange={() => toggleRole(r.key)} />
+                  <span className="role-check-body">
+                    <span className="role-check-title">{r.label}</span>
+                    <span className="role-check-desc">{r.desc}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="field">
+            <label className={`role-check ${requireApproval ? 'checked' : ''}`}>
+              <input type="checkbox" checked={requireApproval} onChange={(e) => setRequireApproval(e.target.checked)} />
+              <span className="role-check-body">
+                <span className="role-check-title">Require owner approval to join</span>
+                <span className="role-check-desc">Join requests must be approved by an owner/admin.</span>
+              </span>
+            </label>
+          </div>
+          <div className="modal-footer">
+            <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving...' : 'Save settings'}</button>
+          </div>
+        </form>
       </div>
     </div>
   );

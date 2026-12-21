@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, setToken } from './lib/api.js';
+import Landing from './pages/Landing.jsx';
 import AuthScreen from './pages/AuthScreen.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 
@@ -22,6 +23,8 @@ export default function App() {
   const [authError, setAuthError] = useState(() => readParam('auth_error') || '');
   const [acceptedOrg, setAcceptedOrg] = useState(null);
   const handledInvite = useRef(false);
+  const [showAuth, setShowAuth] = useState(() => !!(readParam('invite') || readParam('oauth_token') || readParam('auth_error')));
+  const [authIntent, setAuthIntent] = useState({ accountType: 'personal', mode: 'register' });
 
   useEffect(() => {
     const oauthToken = readParam('oauth_token');
@@ -64,6 +67,7 @@ export default function App() {
   function handleLogout() {
     setToken(null);
     setUser(null);
+    setShowAuth(false);
   }
 
   if (loading) {
@@ -80,8 +84,8 @@ export default function App() {
     );
   }
 
-  return user
-    ? (
+  if (user) {
+    return (
       <Dashboard
         user={user}
         onLogout={handleLogout}
@@ -89,6 +93,21 @@ export default function App() {
         acceptedOrg={acceptedOrg}
         inviteError={inviteError}
       />
-    )
-    : <AuthScreen onAuthed={handleAuthed} invite={invite} inviteError={inviteError} authError={authError} />;
+    );
+  }
+
+  if (!showAuth) {
+    return <Landing onGetStarted={(accountType) => { setAuthIntent({ accountType, mode: 'register' }); setShowAuth(true); }} onSignIn={() => { setAuthIntent({ accountType: 'personal', mode: 'login' }); setShowAuth(true); }} />;
+  }
+
+  return (
+    <AuthScreen
+      onAuthed={handleAuthed}
+      invite={invite}
+      inviteError={inviteError}
+      authError={authError}
+      intent={authIntent}
+      onBack={() => setShowAuth(false)}
+    />
+  );
 }

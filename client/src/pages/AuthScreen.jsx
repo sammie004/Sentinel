@@ -1,11 +1,21 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 
-export default function AuthScreen({ onAuthed, invite, inviteError, authError }) {
-  const [mode, setMode] = useState(invite ? 'register' : 'login'); // login | register
+const PERSONAL_DOMAINS = new Set(['gmail.com','googlemail.com','yahoo.com','outlook.com','hotmail.com','live.com','icloud.com','me.com','aol.com','proton.me','protonmail.com','gmx.com','yandex.com','mail.com']);
+
+function isWorkEmail(email) {
+  const m = String(email || '').toLowerCase().trim().match(/@([a-z0-9.-]+)$/);
+  if (!m) return false;
+  return !PERSONAL_DOMAINS.has(m[1]);
+}
+
+export default function AuthScreen({ onAuthed, invite, inviteError, authError, intent, onBack }) {
+  const [accountType, setAccountType] = useState(intent?.accountType || 'personal');
+  const [mode, setMode] = useState(invite ? 'register' : (intent?.mode || 'login'));
   const [name, setName] = useState('');
   const [email, setEmail] = useState(invite?.email || '');
   const [password, setPassword] = useState('');
+  const [jobRole, setJobRole] = useState('member');
   const [totpCode, setTotpCode] = useState('');
   const [needsTotp, setNeedsTotp] = useState(false);
   const [error, setError] = useState('');
@@ -19,10 +29,17 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError })
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
+    if (mode === 'register' && accountType === 'organization' && !isWorkEmail(email)) {
+      setError('Please use your work email (personal email domains are not allowed for organization accounts).');
+      return;
+    }
     setBusy(true);
     try {
       if (mode === 'register') {
-        const data = await api('/auth/register', { method: 'POST', body: { name, email, password } });
+        const data = await api('/auth/register', {
+          method: 'POST',
+          body: { name, email, password, accountType, jobRole: accountType === 'organization' ? jobRole : undefined },
+        });
         onAuthed(data);
       } else {
         const data = await api('/auth/login', { method: 'POST', body: { email, password, totpCode: totpCode || undefined } });
@@ -47,6 +64,8 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError })
     setTotpCode('');
   }
 
+  const isOrg = accountType === 'organization';
+
   return (
     <div className="auth-layout">
       <div className="auth-aside">
@@ -60,13 +79,15 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError })
           </div>
 
           <div className="auth-aside-body">
-            <p className="eyebrow">The quiet way to share access</p>
+            <p className="eyebrow">{isOrg ? 'For teams' : 'For individuals'}</p>
             <h1 className="auth-hero">
-              Your team's secrets,<br /><span className="hero-italic">kept with care.</span>
+              {isOrg ? (<>Your team's secrets,<br /><span className="hero-italic">kept with care.</span></>)
+                     : (<>Your passwords,<br /><span className="hero-italic">yours alone.</span></>)}
             </h1>
             <p className="auth-hero-sub">
-              A calm, considered vault for the passwords your organization depends on. 
-              Share access with a trusted phrase or your authenticator&mdash;nothing more.
+              {isOrg
+                ? 'Create an organization vault, invite teammates by work email, and control access with roles. Nothing leaves the vault without permission.'
+                : 'A calm, private space for the passwords you rely on. Encrypted at rest and ready when you need them.'}
             </p>
           </div>
 
@@ -76,8 +97,8 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError })
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
               </div>
               <div>
-                <p className="feature-title">Built for teams</p>
-                <p className="feature-desc">Create organizations and bring the right people in with a shared key.</p>
+                <p className="feature-title">{isOrg ? 'Work-email access' : 'Built for you'}</p>
+                <p className="feature-desc">{isOrg ? 'Only verified work emails can join your organization. Personal addresses stay out.' : 'Keep your personal logins organized and within reach.'}</p>
               </div>
             </div>
             <div className="feature">
@@ -85,8 +106,8 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError })
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>
               </div>
               <div>
-                <p className="feature-title">Your way in</p>
-                <p className="feature-desc">Unlock with a shared password or a time-based authenticator code.</p>
+                <p className="feature-title">{isOrg ? 'Roles you control' : 'Your way in'}</p>
+                <p className="feature-desc">{isOrg ? 'Choose which roles can be invited — admin, member, or viewer — per organization.' : 'Unlock with a shared password or a time-based authenticator code.'}</p>
               </div>
             </div>
             <div className="feature">
@@ -113,34 +134,26 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError })
               </pattern>
             </defs>
             <rect x="0" y="0" width="100%" height="100%" fill="url(#grid)" />
-            <g className="scope-drift">
-              <g className="ring ring-outer">
-                <circle cx="420" cy="280" r="260" fill="none" stroke="rgba(182,139,75,0.18)" strokeWidth="1" strokeDasharray="2 18"/>
-              </g>
-              <g className="ring ring-mid">
-                <circle cx="420" cy="280" r="190" fill="none" stroke="rgba(182,139,75,0.14)" strokeWidth="1" strokeDasharray="38 12"/>
-              </g>
-              <g className="ring ring-inner">
-                <circle cx="420" cy="280" r="120" fill="none" stroke="rgba(182,139,75,0.14)" strokeWidth="1"/>
-                <path d="M420 160 v18 M420 382 v18 M300 280 h18 M522 280 h18" stroke="rgba(182,139,75,0.45)" strokeWidth="1"/>
-              </g>
-              <g className="crosshair">
-                <path d="M420 24 L420 536 M164 280 L676 280" stroke="rgba(182,139,75,0.12)" strokeWidth="0.8"/>
-              </g>
-              <g className="orbit orbit-a"><circle cx="610" cy="280" r="3.5" fill="rgba(182,139,75,0.65)"/></g>
-              <g className="orbit orbit-b"><circle cx="420" cy="90" r="3" fill="rgba(63,90,74,0.55)"/></g>
-              <g className="orbit orbit-c"><circle cx="285" cy="415" r="3" fill="rgba(182,139,75,0.5)"/></g>
-              <circle className="scope-pulse" cx="420" cy="280" r="50" fill="rgba(182,139,75,0.05)" stroke="rgba(182,139,75,0.28)" strokeWidth="1"/>
-              <circle className="scope-core" cx="420" cy="280" r="5" fill="#b68b4b"/>
-              <circle className="scope-core-ring" cx="420" cy="280" r="11" fill="none" stroke="rgba(182,139,75,0.35)" strokeWidth="0.8"/>
-            </g>
-            <path className="art-wave" d="M120 480 C 200 440, 260 500, 340 460 S 480 500, 560 440" fill="none" stroke="rgba(63,90,74,0.2)" strokeWidth="1"/>
+            <circle cx="420" cy="280" r="260" fill="none" stroke="rgba(182,139,75,0.18)" strokeWidth="1" strokeDasharray="2 18"/>
+            <circle cx="420" cy="280" r="190" fill="none" stroke="rgba(182,139,75,0.14)" strokeWidth="1" strokeDasharray="38 12"/>
+            <circle cx="420" cy="280" r="120" fill="none" stroke="rgba(182,139,75,0.14)" strokeWidth="1"/>
+            <path d="M420 160 v18 M420 382 v18 M300 280 h18 M522 280 h18" stroke="rgba(182,139,75,0.45)" strokeWidth="1"/>
+            <circle cx="420" cy="280" r="50" fill="rgba(182,139,75,0.05)" stroke="rgba(182,139,75,0.28)" strokeWidth="1"/>
+            <circle cx="420" cy="280" r="5" fill="#b68b4b"/>
+            <path d="M120 480 C 200 440, 260 500, 340 460 S 480 500, 560 440" fill="none" stroke="rgba(63,90,74,0.2)" strokeWidth="1"/>
           </svg>
         </div>
       </div>
 
       <div className="auth-main">
         <div className="auth-card">
+          {onBack && (
+            <button className="back-link" onClick={onBack} style={{marginBottom: 10}}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m15 18-6-6 6-6"/></svg>
+              Back
+            </button>
+          )}
+
           {invite && invite.status === 'pending' && (
             <div className="invite-banner">
               <div className="invite-banner-icon">
@@ -178,15 +191,31 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError })
               </div>
             </div>
           )}
+
           <div className="auth-card-header">
             <p className="eyebrow">{mode === 'login' ? 'Welcome back' : 'Get started'}</p>
-            <h2>{mode === 'login' ? 'Sign in to your vault' : 'Create your account'}</h2>
+            <h2>{mode === 'login' ? 'Sign in to your vault' : (isOrg ? 'Create an organization account' : 'Create your account')}</h2>
             <p className="muted small">
               {mode === 'login'
-                ? 'Enter your credentials to access your organizations.'
-                : 'A personal account lets you join and create organization vaults.'}
+                ? 'Enter your credentials to access your vaults.'
+                : (isOrg
+                    ? 'Use your work email so we can connect you to the right organization and role.'
+                    : 'A personal account lets you keep your own passwords safe and join organizations when invited.')}
             </p>
           </div>
+
+          {mode === 'register' && (
+            <div className="account-type-toggle">
+              <button type="button" className={`type-pill ${!isOrg ? 'active' : ''}`} onClick={() => setAccountType('personal')}>
+                <span className="type-pill-title">Personal</span>
+                <span className="type-pill-desc">Any email</span>
+              </button>
+              <button type="button" className={`type-pill ${isOrg ? 'active' : ''}`} onClick={() => setAccountType('organization')}>
+                <span className="type-pill-title">Organization</span>
+                <span className="type-pill-desc">Work email</span>
+              </button>
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="auth-form">
             {error && <div className="form-error">{error}</div>}
@@ -199,9 +228,22 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError })
             )}
 
             <div className="field">
-              <label htmlFor="email">Email address</label>
-              <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" required autoComplete="email" />
+              <label htmlFor="email">{isOrg && mode === 'register' ? 'Work email address' : 'Email address'}</label>
+              <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={isOrg && mode === 'register' ? 'you@company.com' : 'you@example.com'} required autoComplete="email" />
+              {mode === 'register' && isOrg && <p className="form-hint">Use your company email. Personal addresses (gmail, outlook, etc.) aren&rsquo;t accepted for organization accounts.</p>}
             </div>
+
+            {mode === 'register' && isOrg && (
+              <div className="field">
+                <label htmlFor="jobRole">Your role</label>
+                <select id="jobRole" value={jobRole} onChange={(e) => setJobRole(e.target.value)}>
+                  <option value="admin">Admin — manage members &amp; vaults</option>
+                  <option value="member">Member — add &amp; use passwords</option>
+                  <option value="viewer">Viewer — view passwords only</option>
+                </select>
+                <p className="form-hint">This tells your organization what access to give you. Owners confirm roles when inviting.</p>
+              </div>
+            )}
 
             <div className="field">
               <label htmlFor="password">Password</label>
@@ -230,7 +272,7 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError })
                   <a
                     key={provider}
                     className={`oauth-btn ${enabled ? '' : 'oauth-btn-disabled'}`}
-                    href={enabled ? `/api/auth/oauth/${provider}` : undefined}
+                    href={enabled ? `/api/auth/oauth/${provider}${mode === 'register' && isOrg ? `?accountType=organization&jobRole=${encodeURIComponent(jobRole)}` : ''}` : undefined}
                     aria-disabled={!enabled}
                     title={enabled ? `Continue with ${provider}` : `${provider} is not configured on this server yet`}
                     onClick={(e) => { if (!enabled) e.preventDefault(); }}
@@ -244,7 +286,9 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError })
             <p className="form-hint oauth-hint">
               {providers.length === 0
                 ? 'OAuth is not configured yet. Add provider credentials in server/.env to enable these buttons.'
-                : 'We match your verified provider email to an existing account, or create one for you.'}
+                : (isOrg && mode === 'register'
+                    ? 'For organization accounts, sign in with your work Google or Microsoft account so your identity matches your company.'
+                    : 'We match your verified provider email to an existing account, or create one for you.')}
             </p>
           </div>
 
@@ -265,18 +309,18 @@ export default function AuthScreen({ onAuthed, invite, inviteError, authError })
 function OAuthIcon({ provider }) {
   if (provider === 'google') {
     return (
-      <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-        <path fill="#4285F4" d="M43.6 20.5H42V20H24v8h11.3c-1.6 4.3-5.8 7.3-10.7 7.3a11.5 11.5 0 0 1 0-23c2.9 0 5.5 1.1 7.5 2.9l5.5-5.5A19.9 19.9 0 0 0 24 4a20 20 0 1 0 0 40c11 0 20-9 20-20 0-1.2-.1-2.3-.4-3.5Z"/>
-        <path fill="#34A853" d="M6.3 14.7 12.5 19a12 12 0 0 1 0-6.6L6.3 14.7Z"/>
-        <path fill="#FBBC05" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.1A12 12 0 0 1 12.5 19l-6.2-4.3A20 20 0 0 0 24 44Z"/>
-        <path fill="#EA4335" d="M43.6 20.5H42V20H24v8h11.3a12 12 0 0 1-4.1 5.7l6.2 5.1C41.8 35 44 30 44 24c0-1.2-.1-2.3-.4-3.5Z"/>
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="#4285F4" d="M21.8 12.2c0-.7-.1-1.4-.2-2.1H12v4h5.5c-.2 1.3-1 2.4-2.1 3.1v2.6h3.4c2-1.8 3.1-4.5 3.1-7.6Z"/>
+        <path fill="#34A853" d="M12 22c2.8 0 5.2-.9 6.9-2.5l-3.4-2.6c-.9.6-2.1 1-3.5 1-2.7 0-5-1.8-5.8-4.3H2.7v2.7A10 10 0 0 0 12 22Z"/>
+        <path fill="#FBBC05" d="M6.2 13.6A6 6 0 0 1 5.9 12c0-.6.1-1.1.3-1.6V7.7H2.7A10 10 0 0 0 1.6 12c0 1.6.4 3.1 1.1 4.3l3.5-2.7Z"/>
+        <path fill="#EA4335" d="M12 5.9c1.5 0 2.9.5 4 1.6l3-3A10 10 0 0 0 2.7 7.7l3.5 2.7c.8-2.5 3.1-4.5 5.8-4.5Z"/>
       </svg>
     );
   }
   if (provider === 'github') {
     return (
       <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.2.8-.6v-2.2c-3.3.7-4-1.6-4-1.6-.5-1.4-1.3-1.7-1.3-1.7-1.1-.8.1-.8.1-.8 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.4 11.4 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .4.2.7.8.6A11.5 11.5 0 0 0 12 .5Z"/>
+        <path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.61-3.37-1.18-3.37-1.18-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.04 1.53 1.04.9 1.53 2.36 1.09 2.94.83.09-.65.35-1.09.64-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02A9.56 9.56 0 0 1 12 6.8c.85 0 1.7.11 2.5.33 1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.86v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/>
       </svg>
     );
   }
